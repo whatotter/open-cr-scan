@@ -1,0 +1,47 @@
+# --- environments
+.venv/
+__pycache__/
+*.pyc
+tools/w64devkit/
+tools/il2cppdumper/
+tools/il2cppdumper.zip
+tools/archive/
+tools/obscan_runtime/
+
+# --- probes, notes
+research/
+docs/
+
+# --- runtime data
+tools/studio/
+tools/standalone_out/
+captures/
+Log/
+logs/
+host_cmd.txt
+host_settings.txt
+host_state.txt
+*.obscan
+*.obscan-shm
+*.obscan-wal
+*.ply
+*.obj
+*.npz
+*.dmp
+
+# --- logs
+*.log
+*.err
+*.out
+
+# --- reverse-engineering artifacts
+analysis/
+analysis/il2cpp/
+
+# --- build products
+*.exe
+*.o
+*.obj
+*.zip
+# --- design notes, kept local for now
+docs/

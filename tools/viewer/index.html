@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d1117">
+<title>Live scan</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1117; overflow: hidden;
+               font: 12px/1.35 system-ui, -apple-system, sans-serif; color: #c9d1d9;
+               -webkit-tap-highlight-color: transparent; }
+  #app { position: fixed; inset: 0; }
+  #app canvas { display: block; width: 100% !important; height: 100% !important; }
+
+  #hud { position: fixed; left: 10px; top: 10px; padding: 8px 10px; border-radius: 8px;
+         background: rgba(22,27,34,.85); backdrop-filter: blur(6px); min-width: 128px; }
+  #hud .row { display: flex; justify-content: space-between; gap: 10px; }
+  #hud .k { color: #8b949e; }
+  #hud .v { color: #e6edf3; font-variant-numeric: tabular-nums; }
+  #hud b { color: #58a6ff; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+         background: #f85149; margin-right: 6px; vertical-align: middle; }
+  .dot.on { background: #3fb950; }
+
+  #mode { position: fixed; left: 50%; transform: translateX(-50%); top: 10px; padding: 6px 12px;
+          border-radius: 8px; background: rgba(22,27,34,.85); color: #58a6ff; font-weight: 700;
+          letter-spacing: .06em; }
+
+  /* distance bar */
+  #dist { position: fixed; right: 10px; top: 70px; bottom: 90px; width: 26px;
+          border-radius: 13px; background: rgba(22,27,34,.85); overflow: hidden;
+          border: 1px solid #21262d; }
+  #distFill { position: absolute; left: 0; right: 0; bottom: 0; height: 50%;
+              background: #3fb950; transition: height .12s linear, background .2s linear; }
+  #distMid { position: absolute; left: 0; right: 0; height: 1px; background: rgba(230,237,243,.55);
+             top: 50%; }
+  #distTxt { position: fixed; right: 10px; bottom: 60px; width: 26px; text-align: center;
+             color: #8b949e; font-variant-numeric: tabular-nums; }
+
+  #msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+         text-align: center; padding: 24px; color: #8b949e; pointer-events: none; }
+  #msg.hide { display: none; }
+  #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 66px;
+           padding: 8px 14px; border-radius: 8px; background: rgba(31,111,235,.92);
+           color: #fff; font-weight: 600; opacity: 0; transition: opacity .2s;
+           pointer-events: none; max-width: 86vw; text-align: center; }
+  #toast.on { opacity: 1; }
+
+  #pips { position: fixed; right: 44px; top: 10px; display: flex; flex-direction: column; gap: 6px;
+          z-index: 5; }
+  body.immersive #hud,
+  body.immersive #bar,
+  body.immersive #mode,
+  body.immersive #dist,
+  body.immersive #distTxt,
+  body.immersive #pips { display: none !important; }
+  .pip { display: none; width: 132px; height: auto; border-radius: 8px;
+         border: 1px solid #30363d; background: #000; }
+  #pip1 { filter: grayscale(1) contrast(1.15); }
+
+  #bar { position: fixed; bottom: 10px; left: 10px; right: 10px; display: flex; gap: 8px; }
+  #bar button { flex: 1; padding: 11px 6px; border-radius: 10px; border: 1px solid #30363d;
+                background: rgba(22,27,34,.92); color: #c9d1d9; font-size: 12px; font-weight: 600; }
+  #bar button.act { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="immersive"></div>
+
+<div id="hud">
+  <div class="row"><span><span class="dot" id="dot"></span><b id="state">…</b></span></div>
+  <div class="row"><span class="k">temp</span><span class="v" id="temp">--</span></div>
+  <div class="row"><span class="k">fps</span><span class="v" id="fps">0</span></div>
+  <div class="row"><span class="k">frames</span><span class="v" id="frames">0</span></div>
+  <div class="row"><span class="k">track</span><span class="v" id="track">--</span></div>
+  <div class="row"><span class="k">points</span><span class="v" id="count">0</span></div>
+  <div class="row"><span class="k">stream</span><span class="v" id="rate">0</span></div>
+  <div class="row"><span class="k">link</span><span class="v" id="transport">ws</span></div>
+</div>
+
+<div id="mode">MODEL</div>
+
+<div id="dist"><div id="distFill"></div><div id="distMid"></div></div>
+<div id="distTxt">--</div>
+
+<div id="msg">waiting for scan data…</div>
+<div id="toast"></div>
+<div id="pips"><img id="pip0" class="pip" alt=""><img id="pip1" class="pip" alt=""></div>
+
+<div id="bar">
+  <button id="bModel" class="act">Model</button>
+  <button id="bFrame">Frame</button>
+  <button id="bFollow">Follow</button>
+  <button id="bClick">Click</button>
+  <button id="bScan">Scan</button>
+  <button id="bColor">Color</button>
+  <button id="bCam">Cam</button>
+  <button id="bRate">8fps</button>
+</div>
+
+<script src="three.min.js"></script>
+<script src="OrbitControls.js"></script>
+<script>
+const el = id => document.getElementById(id);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+el('app').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d1117);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.001, 500);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+
+function resize() {
+  const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+addEventListener('orientationchange', () => setTimeout(resize, 250));
+if (window.visualViewport) visualViewport.addEventListener('resize', resize);
+resize();
+
+const MAX = 400000;
+function makeCloud(colorMode) {
+  const g = new THREE.BufferGeometry();
+  const pos = new Float32Array(MAX * 3), col = new Float32Array(MAX * 3);
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setDrawRange(0, 0);
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, vertexColors: true, sizeAttenuation: false }));
+  p.visible = false;
+  scene.add(p);
+  return { g, pos, col, obj: p, colorMode, filled: false, fitted: false };
+}
+const clouds = { 0: makeCloud('plain'), 1: makeCloud('height') };
+let mode = 1, follow = false;
+let colorMode = 'height';   // height | quality | texture
+
+function ramp(t) {
+  t = Math.max(0, Math.min(1, t));
+  const r = Math.min(1, Math.max(0, 1.6 - Math.abs(3.2 * t - 2.4)));
+  const g = Math.min(1, Math.max(0, 1.4 - Math.abs(3.2 * t - 1.4)));
+  const b = Math.min(1, Math.max(0, 1.6 - Math.abs(3.2 * t - 0.4)));
+  return [r * r, g * g, b * b];
+}
+
+function fit(cloud) {
+  const bs = cloud.g.boundingSphere;
+  if (!bs) return;
+  const c = bs.center, r = Math.max(0.02, bs.radius);
+  controls.target.copy(c);
+  camera.position.set(c.x + r * 0.25, c.y + r * 0.25, c.z + r * 1.8);
+  camera.near = Math.max(1e-4, r / 500);
+  camera.far = r * 60;
+  camera.updateProjectionMatrix();
+  el('msg').classList.add('hide');
+}
+
+let frames = 0, lastT = performance.now();
+
+function qualityRamp(q) {
+  // 0 = bad (red), 0.5 = amber, 1 = good (green)
+  if (!isFinite(q)) q = 0.5;
+  const t = Math.max(0, Math.min(1, q));
+  const r = t < 0.5 ? 1 : 1 - (t - 0.5) * 2;
+  const g = t < 0.5 ? t * 2 : 1;
+  return [r, g, 0.12];
+}
+
+let camsOn = false;
+el('bCam').onclick = () => {
+  camsOn = !camsOn;
+  el('bCam').classList.toggle('act', camsOn);
+  for (const id of ['pip0', 'pip1']) {
+    const img = el(id);
+    if (!camsOn) img.style.display = 'none';
+    else if (img.dataset.url) img.style.display = 'block';
+  }
+};
+
+const RATES = [8, 12, 16, 20, 24];
+let rateIdx = 0;
+el('bRate').onclick = () => {
+  rateIdx = (rateIdx + 1) % RATES.length;
+  const hz = RATES[rateIdx];
+  el('bRate').textContent = hz + 'fps';
+  el('bRate').classList.toggle('act', hz !== 8);
+  if (wsRef && wsRef.readyState === 1) {
+    wsRef.send(JSON.stringify({ type: 'cmd', cmd: 'rate', frame: hz, fused: 2 }));
+  }
+};
+
+function onPix(buf) {
+  const view = new Uint8Array(buf);
+  const id = view[4];
+  const img = el(id === 0 ? 'pip0' : 'pip1');
+  if (!img) return;
+  const blob = new Blob([view.subarray(12)], { type: 'image/jpeg' });  const url = URL.createObjectURL(blob);
+  if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+  img.dataset.url = url;
+  img.src = url;
+  if (camsOn) img.style.display = 'block';
+}
+
+function onBinary(buf) {
+  const dv = new DataView(buf);
+  if (buf.byteLength < 12) return;
+  const magic = dv.getUint32(0, true);
+  if (magic === 0x31584950) { onPix(buf); return; }      // 'PIX1'
+  if (magic === 0x32535450) { onCloud(buf); return; }     // 'PTS2'
+}
+
+function recencyRamp(t) {
+  // 0 = oldest (deep blue) -> 1 = newest (bright green)
+  const x = Math.max(0, Math.min(1, t));
+  const r = 0.15 + 0.1 * (1 - x);
+  const g = 0.25 + 0.7 * x;
+  const b = 1.0 - 0.85 * x;
+  return [r, g, b];
+}
+
+function onCloud(buf) {
+  try {
+    onCloudInner(buf);
+  } catch (e) {
+    console.warn('frame decode failed', e);
+  }
+}
+
+function onCloudInner(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x32535450) return;      // 'PTS2'
+  const source = dv.getUint8(4);
+  const flagsRaw = dv.getUint8(5);
+  const quant = (flagsRaw & 4) !== 0;
+  const flags = flagsRaw & 3;
+  const n = dv.getUint32(8, true);
+  const cloud = clouds[source] || clouds[1];
+  const base = 12;
+  const posBytes = quant ? 6 : 12;
+  // never trust the header: clamp to what the buffer really holds (V8 throws, JSC doesn't)
+  const avail = Math.max(0, Math.floor((buf.byteLength - base) / posBytes));
+  const count = Math.min(n, MAX, avail);
+  if (!count) return;
+  const attrOff = Math.min(buf.byteLength, base + count * posBytes);
+  const attr = new Uint8Array(buf, attrOff);
+  const hasRgb = flags === 2;
+  const hasQ = flags === 1;
+  const hasRecency = flags === 3;
+  const i16 = quant ? new Int16Array(buf, base, count * 3) : null;
+
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < count; i++) {
+    let x, y, z;
+    if (quant) {
+      x = i16[i * 3] * 0.001;
+      y = i16[i * 3 + 1] * 0.001;
+      z = i16[i * 3 + 2] * 0.001;
+    } else {
+      const o = base + i * 12;
+      x = dv.getFloat32(o, true);
+      y = dv.getFloat32(o + 4, true);
+      z = dv.getFloat32(o + 8, true);
+    }
+    const ty = -y, tz = -z;                     // Unity -> three.js
+    cloud.pos[i * 3] = x;
+    cloud.pos[i * 3 + 1] = ty;
+    cloud.pos[i * 3 + 2] = tz;
+    if (ty < minY) minY = ty;
+    if (ty > maxY) maxY = ty;
+  }
+  const span = Math.max(1e-6, maxY - minY);
+
+  for (let i = 0; i < count; i++) {
+    let c;
+    if (colorMode === 'texture' && hasRgb) {
+      c = [attr[i * 3] / 255, attr[i * 3 + 1] / 255, attr[i * 3 + 2] / 255];
+    } else if (colorMode === 'quality' && hasQ) {
+      const raw = (i < attr.length) ? attr[i] : 128;
+      c = qualityRamp(raw / 255);
+    } else if (colorMode === 'quality' && hasRecency) {
+      // capture recency: newest points green -> oldest blue
+      c = recencyRamp(i / Math.max(1, count - 1));
+    } else if (colorMode === 'quality') {
+      c = [0.35, 0.35, 0.35];                     // no confidence channel in this frame
+    } else {
+      c = ramp((cloud.pos[i * 3 + 1] - minY) / span);
+    }
+    cloud.col[i * 3] = c[0]; cloud.col[i * 3 + 1] = c[1]; cloud.col[i * 3 + 2] = c[2];
+  }
+  cloud.g.setDrawRange(0, count);
+  cloud.g.attributes.position.needsUpdate = true;
+  cloud.g.attributes.color.needsUpdate = true;
+  cloud.g.computeBoundingSphere();
+  cloud.filled = true;
+  cloud.obj.visible = (source === mode);
+  lastCloudTs = performance.now();
+
+  if (source === mode) {
+    el('count').textContent = count.toLocaleString();
+    if (!cloud.fitted) { cloud.fitted = true; fit(cloud); }
+  }
+  frames++;
+}
+
+const FLIP = new THREE.Matrix4().makeScale(1, -1, -1);
+function onPose(msg) {
+  if (!follow) return;
+  const src = (msg.m1 && msg.m1.length >= 12) ? msg.m1 : (msg.m0 || null);
+  if (!src || src.length < 12) return;
+  const e = src.length >= 16 ? src : [src[0], src[1], src[2], 0, src[3], src[4], src[5], 0,
+                                      src[6], src[7], src[8], 0, src[9], src[10], src[11], 1];
+  const pose = new THREE.Matrix4().set(e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7],
+                                       e[8], e[9], e[10], e[11], e[12], e[13], e[14], e[15]);
+  const conv = new THREE.Matrix4().copy(FLIP).multiply(pose).multiply(FLIP);
+  camera.matrixAutoUpdate = false;
+  camera.matrix.copy(conv).invert();
+  camera.matrix.decompose(camera.position, camera.quaternion, camera.scale);
+  camera.updateMatrixWorld(true);
+}
+
+const TRACK = { 0: 'ACTIVE', 1: 'LOST', 2: 'LOST', 3: 'OUT OF RANGE' };
+let lastInfo = { fps: 0, frames: 0, distance: 50, tracking: 0 };
+
+function onInfo(m) {
+  lastInfo = m;
+  el('fps').textContent = m.fps || 0;
+  el('frames').textContent = m.frames || 0;
+  el('track').textContent = TRACK[m.tracking] || (m.tracking ?? '--');
+  const d = Math.max(0, Math.min(100, m.distance | 0));
+  el('distFill').style.height = d + '%';
+  el('distFill').style.background = (d >= 35 && d <= 65) ? '#3fb950' : (d > 80 || d < 20 ? '#f85149' : '#d29922');
+  el('distTxt').textContent = d;
+}
+
+/* ---------- clicker (port of clicker.py) ---------- */
+let audio = null, clickOn = false, lastFrames = 0;
+function ensureAudio() {
+  if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state === 'suspended') audio.resume();
+  return audio;
+}
+function playClick(distance, delaySec) {
+  const ac = ensureAudio();
+  const semis = (50 - distance) * (12 / 50);
+  const freq = 1500 * Math.pow(2, semis / 12);
+  const t = ac.currentTime + (delaySec || 0);
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(freq, t);
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.35, t + 0.002);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+  osc.connect(gain).connect(ac.destination);
+  osc.start(t); osc.stop(t + 0.05);
+}
+function maybeClick() {
+  if (!clickOn) return;
+  const f = lastInfo.frames | 0;
+  let delta = f - lastFrames;
+  if (delta <= 0) return;
+  lastFrames = f;
+  delta = Math.min(delta, 10);            // cap a single burst
+  const step = 1 / 30;                    // spread them like real frames
+  for (let i = 0; i < delta; i++) playClick(lastInfo.distance | 0, i * step);
+  if (navigator.vibrate) { try { navigator.vibrate(6); } catch (e) {} }
+}
+
+function setMode(m) {
+  mode = m;
+  clouds[0].obj.visible = (m === 0) && clouds[0].filled;
+  clouds[1].obj.visible = (m === 1) && clouds[1].filled;
+  el('mode').textContent = m === 1 ? 'MODEL' : 'FRAME';
+  el('bModel').classList.toggle('act', m === 1);
+  el('bFrame').classList.toggle('act', m === 0);
+  if (!clouds[m].filled) el('msg').classList.remove('hide');
+  else el('msg').classList.add('hide');
+}
+
+function setFollow(on) {
+  follow = on;
+  el('bFollow').classList.toggle('act', on);
+  controls.enabled = !on;
+  if (!on) {
+    camera.matrixAutoUpdate = true;
+    camera.matrix.identity();
+    const c = clouds[mode];
+    if (c.filled) { c.fitted = false; fit(c); } else { camera.position.set(0, 0, 1); }
+    controls.update();
+  }
+}
+
+el('bModel').onclick = () => setMode(1);
+el('bFrame').onclick = () => setMode(0);
+el('bFollow').onclick = () => setFollow(!follow);
+el('bClick').onclick = () => {
+  clickOn = !clickOn;
+  el('bClick').classList.toggle('act', clickOn);
+  if (clickOn) {
+    ensureAudio();
+    lastFrames = lastInfo.frames | 0;
+    playClick(lastInfo.distance | 0, 0);
+    if (navigator.vibrate) { try { navigator.vibrate(40); } catch (e) {} }   // confirms the permission
+  }
+};
+
+el('bColor').onclick = () => {
+  colorMode = colorMode === 'height' ? 'quality' : 'height';
+  el('bColor').textContent = colorMode === 'quality' ? 'Quality' : 'Color';
+  el('bColor').classList.toggle('act', colorMode === 'quality');
+};
+
+setMode(1);
+
+/* ---------------- WebRTC transport (falls back to WebSocket) ---------------- */
+let rtcReady = false, rtcPc = null;
+const rtcBufs = new Map();
+
+function onRtcChunk(buf) {
+  const dv = new DataView(buf);
+  if (buf.byteLength >= 12 && dv.getUint32(0, true) === 0x31584950) { onPix(buf); return; }  // 'PIX1'
+  if (dv.getUint32(0, true) !== 0x32505357) return;      // 'WSP2'
+  const id = dv.getUint32(4, true);
+  const idx = dv.getUint16(8, true);
+  const tot = dv.getUint16(10, true);
+  let e = rtcBufs.get(id);
+  if (!e) {
+    if (rtcBufs.size > 48) rtcBufs.delete(rtcBufs.keys().next().value);
+    e = { parts: new Array(tot), got: 0, tot };
+    rtcBufs.set(id, e);
+  }
+  if (!e.parts[idx]) {
+    e.parts[idx] = new Uint8Array(buf.slice(12));
+    e.got++;
+  }
+  if (e.got === e.tot) {
+    rtcBufs.delete(id);
+    let len = 0;
+    for (const p of e.parts) len += p.length;
+    const all = new Uint8Array(len);
+    let o = 0;
+    for (const p of e.parts) { all.set(p, o); o += p.length; }
+    onCloud(all.buffer);
+  }
+}
+
+async function startRTC(ws) {
+  try {
+    rtcPc = new RTCPeerConnection({ iceServers: [] });
+    const dc = rtcPc.createDataChannel('cloud', { ordered: false, maxRetransmits: 0 });
+    dc.binaryType = 'arraybuffer';
+    dc.onmessage = ev => onRtcChunk(ev.data);
+    dc.onopen = () => {
+      rtcReady = true;
+      el('transport').textContent = 'webrtc';
+      try { ws.send(JSON.stringify({ type: 'transport', rtc: true })); } catch (e) {}
+    };
+    dc.onclose = () => {
+      rtcReady = false;
+      el('transport').textContent = 'ws';
+      try { ws.send(JSON.stringify({ type: 'transport', rtc: false })); } catch (e) {}
+    };
+
+    const offer = await rtcPc.createOffer();
+    await rtcPc.setLocalDescription(offer);
+    await new Promise(res => {
+      if (rtcPc.iceGatheringState === 'complete') return res();
+      const t = setTimeout(res, 1500);
+      rtcPc.addEventListener('icegatheringstatechange', () => {
+        if (rtcPc.iceGatheringState === 'complete') { clearTimeout(t); res(); }
+      });
+    });
+
+    const r = await fetch('/offer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sdp: rtcPc.localDescription.sdp, type: rtcPc.localDescription.type })
+    });
+    const answer = await r.json();
+    await rtcPc.setRemoteDescription(answer);
+  } catch (e) {
+    console.warn('webrtc unavailable, staying on websocket', e);
+    rtcReady = false;
+    el('transport').textContent = 'ws';
+  }
+}
+
+let toastTimer = null;
+function toast(text) {
+  const t = el('toast');
+  t.textContent = text;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+}
+
+let wsRef = null;
+let scanning = false;
+
+function setScanUi(on) {
+  scanning = on;
+  el('bScan').classList.toggle('act', on);
+  el('bScan').textContent = on ? 'Pause' : 'Scan';
+}
+
+el('bScan').onclick = () => {
+  if (!wsRef || wsRef.readyState !== 1) return;
+  setScanUi(!scanning);
+  wsRef.send(JSON.stringify({ type: 'cmd', cmd: scanning ? 'start' : 'pause' }));
+};
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.hostname}:8765`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => {
+    wsRef = ws;
+    el('dot').classList.add('on');
+    el('state').textContent = 'live';
+    startRTC(ws);
+  };
+  ws.onclose = () => {
+    el('dot').classList.remove('on');
+    el('state').textContent = 'offline';
+    setTimeout(connect, 1000);
+  };
+  ws.onmessage = ev => {
+    if (typeof ev.data === 'string') {
+      try {
+        const m = JSON.parse(ev.data);
+        if (m.type === 'pose') onPose(m);
+        else if (m.type === 'info') { onInfo(m); maybeClick(); }
+        else if (m.type === 'ctl') {
+          if (m.state) setScanUi(m.state === 'scanning');
+          if (!m.silent) toast(m.ok ? m.msg : ('scan: ' + m.msg));
+        }
+      } catch (e) {}
+    } else {
+      if (!rtcReady) onBinary(ev.data);   // ws fallback only when rtc isn't up
+    }
+  };
+}
+connect();
+
+let lastCloudTs = 0;
+function loop() {
+  requestAnimationFrame(loop);
+  if (!follow) controls.update();
+  renderer.render(scene, camera);
+  const now = performance.now();
+  if (now - lastT > 1000) {
+    el('rate').textContent = frames + '/s';
+    frames = 0; lastT = now;
+  }
+  // recover from a dead RTC channel (seen on Android): fall back to WebSocket
+  if (rtcReady && lastCloudTs && now - lastCloudTs > 4000) {
+    console.warn('rtc stalled, falling back to websocket');
+    rtcReady = false;
+    el('transport').textContent = 'ws';
+    try { wsRef && wsRef.send(JSON.stringify({ type: 'transport', rtc: false })); } catch (e) {}
+    try { rtcPc && rtcPc.close(); } catch (e) {}
+    rtcPc = null;
+    lastCloudTs = 0;
+  }
+}
+loop();
+
+/* tap on the viewport toggles fullscreen, or immersive mode where the API is missing (iOS) */
+(function tapFullscreen() {
+  const c = renderer.domElement;
+  const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+  let downX = 0, downY = 0, downT = 0;
+  c.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; downT = Date.now(); });
+  c.addEventListener('pointerup', e => {
+    const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+    const dt = Date.now() - downT;
+    if (moved > 10 || dt > 350) return;
+    if (canFs) {
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+        (document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen).call(document.documentElement);
+      } else {
+        (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      }
+    } else {
+      // iOS: hide chrome instead, and let the canvas use the whole viewport
+      document.body.classList.toggle('immersive');
+    }
+  });
+})();
+</script>
+</body>
+</html>
